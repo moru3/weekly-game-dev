@@ -1,0 +1,93 @@
+name: 変更されたゲームをビルド＆デプロイ
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "games/**"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: リポジトリをチェックアウト
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Node.js のセットアップ
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: 変更されたゲームフォルダを検出
+        id: detect
+        run: |
+          # 直前のコミットとの差分から games/xxxx/ を抽出
+          CHANGED=$(git diff --name-only HEAD~1 HEAD | grep '^games/' | sed 's|games/\([^/]*\)/.*|\1|' | sort -u)
+          echo "変更されたゲーム: $CHANGED"
+
+          if [ -z "$CHANGED" ]; then
+            echo "変更されたゲームフォルダが見つかりませんでした。"
+            echo "games=" >> "$GITHUB_OUTPUT"
+          else
+            # 改行をスペース区切りに変換
+            GAMES_LIST=$(echo "$CHANGED" | tr '\n' ' ' | sed 's/ $//')
+            echo "games=$GAMES_LIST" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 各ゲームをビルド
+        if: steps.detect.outputs.games != ''
+        run: |
+          REPO_NAME="${{ github.event.repository.name }}"
+          mkdir -p /tmp/dist
+
+          for GAME in ${{ steps.detect.outputs.games }}; do
+            GAME_DIR="games/$GAME"
+            if [ ! -d "$GAME_DIR" ]; then
+              echo "ディレクトリが存在しません: $GAME_DIR (削除されたゲームはスキップ)"
+              continue
+            fi
+
+            echo "===== ビルド中: $GAME ====="
+            cd "$GAME_DIR"
+            npm ci
+            GAME_NAME="$GAME" VITE_BASE="/$REPO_NAME/games/$GAME/" npm run build
+            # dist/ を一時ディレクトリに退避
+            cp -r dist "/tmp/dist/$GAME"
+            cd "${{ github.workspace }}"
+          done
+
+      - name: gh-pages ブランチをチェックアウト（差分更新用）
+        if: steps.detect.outputs.games != ''
+        uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: gh-pages-branch
+        continue-on-error: true
+
+      - name: gh-pages ディレクトリを準備
+        if: steps.detect.outputs.games != ''
+        run: |
+          mkdir -p gh-pages-branch/games
+
+          for GAME in ${{ steps.detect.outputs.games }}; do
+            if [ -d "/tmp/dist/$GAME" ]; then
+              echo "配置中: games/$GAME"
+              rm -rf "gh-pages-branch/games/$GAME"
+              cp -r "/tmp/dist/$GAME" "gh-pages-branch/games/$GAME"
+            fi
+          done
+
+      - name: GitHub Pages にデプロイ
+        if: steps.detect.outputs.games != ''
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./gh-pages-branch
+          keep_files: true

@@ -1,0 +1,11 @@
+{
+  "name": "weekly-game-dev",
+  "private": true,
+  "description": "週1ブラウザゲーム開発モノレポ",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "new-game": "bash scripts/new-game.sh"
+  }
+}
